@@ -1,0 +1,343 @@
+const tracks=work.tracks.map(o=>o[0]),gains=work.tracks.map(o=>o[2]),songs=work.tracks.map(([,src,,format])=>{if(!src)return new Audio();let a=new Audio();a.preload='none';a.src=src;a.volume=0;return a})
+let listening=false,song=0,muted=parent.playerSettings.muted,running=false
+let controls=document.createElement('div')
+controls.innerHTML='<button id="mute" aria-label="음악 끄기">♫</button><input id="volume" type="range" min="0" max="100" value="39" aria-label="음악 음량"><button id="tune" title="다음 곡 · M"></button>'
+controls.style.cssText='position:absolute;right:22px;top:22px;display:none;align-items:center;border-radius:22px;background:#08122298;padding:2px 8px'
+document.body.append(controls)
+const [mute,level,tune]=controls.children;level.value=parent.playerSettings.level
+for(let o of [mute,tune])o.style.cssText='background:transparent;border:none;padding:7px 9px'
+tune.style.cssText+=';max-width:min(30vw,260px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis';level.style.cssText='width:62px;accent-color:#edd591;cursor:pointer'
+function label(){parent.playerSettings.level=Number(level.value);parent.playerSettings.muted=muted;
+ mute.textContent=muted||!Number(level.value)?'♩ ×':'♫'
+ mute.setAttribute('aria-label',muted?'음악 켜기':'음악 끄기')
+ tune.setAttribute('aria-label',tracks[song]+' · 다음 곡');tune.textContent=tracks[song]+'  ›'
+}
+function ramp(a,target,ms,stop=false){
+ cancelAnimationFrame(a.fadeId);let now=performance.now(),begin=a.volume
+ function go(){let u=Math.min(1,(performance.now()-now)/ms);a.volume=Math.max(0,Math.min(1,begin+(target-begin)*u*u*(3-2*u)))
+ if(u<1)a.fadeId=requestAnimationFrame(go);else if(stop)a.pause()}
+ go()
+}
+function mix(ms){
+ label();songs.forEach((a,i)=>{if(!work.tracks[i][1])return;if(running&&song===i){if(a.paused)a.play().catch(()=>mute.textContent='×');ramp(a,muted?0:level.value/100*gains[i]*(reading?.22:listening?.33:1),ms)}
+ else ramp(a,0,ms,true)})
+}
+if(true){
+ const recover=()=>{if(running&&!muted&&+level.value>0&&songs[song].paused&&!songs[song].ended)mix(230)}
+ window.addEventListener('pointerdown',recover,true)
+ window.addEventListener('keydown',recover,true)
+}
+function music(on){if(!on)stopVerse(true);running=on;controls.style.display=on?'flex':'none';mix(on?1550:500);if(!on)setTimeout(()=>{if(!running)songs.forEach(a=>a.pause())},540)}
+function changeSong(index,ms=2800){
+ if(song===index)return
+ song=index;if(!work.tracks[index][1]){mix(ms);return}if(songs[index].paused||songs[index].ended)songs[index].currentTime=0;mix(ms)
+}
+songs.forEach((a,i)=>{
+ a.ontimeupdate=()=>{
+  const left=a.duration-a.currentTime
+  if(running&&i===song&&left>0&&left<=3.5)changeSong((i+1)%songs.length,Math.max(300,left*1000))
+ }
+ a.onended=()=>{if(running&&i===song)changeSong((i+1)%songs.length,650)}
+})
+tune.onclick=()=>{changeSong((song+1)%songs.length,1750);tune.blur()}
+mute.onclick=()=>{muted=!muted;if(!muted&&!Number(level.value))level.value=39;mix(180);mute.blur()}
+level.oninput=()=>{muted=false;mix(100)};level.onchange=()=>level.blur()
+const narration=(src,format="ogg",volume=.79)=>{if(!src)return new Audio();let a=new Audio();a.preload='none';a.src=src;a.volume=volume;return a}
+const poems=work.poems,guideVoice=narration(work.guide.audio,work.guide.format,work.guide.gain)
+guideVoice.preservesPitch=true;guideVoice.defaultPlaybackRate=.9;guideVoice.playbackRate=.9
+let reading=false,showText=parent.playerSettings.showText,voice=null,record=null,take=0
+const verseUI=document.createElement('div'),verseCaption=document.createElement('div')
+verseUI.id='verseUI'
+verseUI.innerHTML='<select id="poems" aria-label="시 제목 선택"></select><button id="readPoem" title="P"></button><button id="guideAudio" title="H"></button><button id="captions"></button>'
+verseCaption.id='verseCaption';verseCaption.hidden=true
+document.body.append(verseUI,verseCaption)
+const [picker,readButton,guideButton,showButton]=verseUI.children
+
+for(const [i,item] of poems.entries())picker.add(new Option(String(i+1).padStart(2,'0')+'　'+item.lines[0][1],i))
+const scrollBook=poems.length>0
+let irisText=null
+let poemScroll=null
+function clearFanVerse(){
+ if(poemScroll){poemScroll.onfinish=null;poemScroll.cancel();poemScroll=null}
+ verseCaption.classList.remove('fan-scroll')
+ verseCaption.replaceChildren()
+ readButton.setAttribute('aria-pressed','false')
+}
+function showFanVerse(data){
+ const box=verseCaption,sheet=document.createElement('div')
+ box.classList.add('fan-scroll')
+ box.replaceChildren(sheet)
+ data.lines.forEach((line,i)=>{
+  const node=document.createElement(i?'span':'strong')
+  node.textContent=(i?'\n\n':'')+line[1]
+  sheet.append(node)
+ })
+ const end=-sheet.offsetHeight,start=box.clientHeight
+ readButton.setAttribute('aria-pressed','true')
+ poemScroll=sheet.animate([
+  {transform:'translateY('+start+'px)',offset:0},
+  {transform:'translateY('+end+'px)',offset:1}
+ ],{duration:Math.max(23500,(start-end)*1000/(parseFloat(getComputedStyle(box).fontSize)*1.13)),fill:'both',easing:'linear'})
+ const current=poemScroll
+ current.onfinish=()=>{if(running&&poemScroll===current&&irisText===data)advancePoem()}
+}
+if(scrollBook){
+ const style=document.createElement('style')
+ style.textContent=`
+ #verseCaption.fan-scroll{
+ position:fixed;top:min(151px,23vh);right:1.9vw;bottom:auto;left:auto;transform:none;
+ box-sizing:border-box;width:min(39vw,24em);max-width:42vw;height:min(39vh,17em);padding:0 1.08em;
+ color:#151812;background:linear-gradient(90deg,transparent,#fff5dcdc 10%,#fff6e0ed 92%,transparent);
+ mask-image:linear-gradient(transparent,#000 13%,#000 86%,transparent);
+ font:clamp(18px,1.58vw,30px)/1.82 "Gungsuh","궁서","GungsuhChe","궁서체",Batang,serif;
+ text-align:right;white-space:normal;word-break:keep-all;overflow:hidden;pointer-events:none;
+ text-shadow:0 1px 1px #fff8e5,0 0 4px #fff8e5;z-index:3}
+ #verseCaption.fan-scroll strong,#verseCaption.fan-scroll span{display:block;padding:.27em 0}
+ #verseCaption.fan-scroll strong{font-size:1.25em;font-weight:400;letter-spacing:.07em;color:#6b2f1e;margin-bottom:.35em}
+ #verseCaption.fan-scroll strong::after{content:"";display:block;width:2.35em;height:1px;background:#854633;margin:.26em 0 0 auto}
+ @media(max-height:630px){#verseCaption.fan-scroll{top:145px;height:calc(100vh - 258px)}}
+ `
+ const palette={
+ night:['#101d43','#fff8db','#ffd66e','Batang'],cafe:['#422621','#fff7df','#ffd876','Batang'],
+ monet:['#203f40','#f6fff7','#ffcedb','Batang'],wave:['#142d49','#fffcec','#bfeaff','Gungsuh'],
+ fog:['#233337','#fafff8','#d1e8e4','Batang'],wheat:['#253445','#fff9de','#ffcf60','Batang'],
+ rhone:['#092946','#fffbec','#fbd580','Batang'],winter:['#233739','#f8ffff','#ffca96','Batang'],
+ jang:['#233c33','#fffadf','#ffd299','Gungsuh'],aly:['#342333','#fff7e7','#ffc49b','Batang'],
+ bub:['#402622','#fff9dc','#ffda91','Gungsuh'],polar:['#13273e','#f1faff','#c8e7f7','Batang'],
+ tulip:['#29382b','#fff9ec','#ffcaca','Batang'],
+ iris:['#201537','#fff1fc','#ffdb9d','Batang'],sea:['#073346','#fffdf3','#ffe6ac','Batang'],
+ cot:['#341f20','#fff4db','#ffd28e','Batang'],charm:['#102921','#fff8dc','#e8c689','Gungsuh'],
+ cole:['#233322','#fff9df','#f7d792','Batang'],munch:['#211f32','#fff3e5','#ffad81','Malgun Gothic']
+ }[work.id]
+ if(palette){
+ const [bg,ink,accent,font]=palette
+ style.textContent+=`#verseCaption.fan-scroll{color:${ink};font-family:"${font}",Batang,serif;background:linear-gradient(90deg,transparent,${bg}dc 13%,${bg}e8 94%,transparent);text-shadow:0 1px 3px #10111a}#verseCaption.fan-scroll strong{color:${accent}}#verseCaption.fan-scroll strong::after{background:${accent}}`
+ }
+ style.textContent+='#verseCaption.fan-scroll{height:min(39vh,calc(100vh - 255px));min-height:96px}#verseCaption.fan-scroll span{padding-left:1.15em}#verseUI .poemStep{padding:8px 11px}'
+ if(['wave','cafe','polar','tulip'].includes(work.id))style.textContent+='#verseCaption.fan-scroll{left:2vw;right:auto;text-align:left}#verseCaption.fan-scroll span{padding-left:0}#verseCaption.fan-scroll strong::after{margin-left:0}'
+ document.head.append(style)
+}
+
+function subtitle(){
+ if(irisText)return
+ showButton.textContent=showText?'자막 켬':'자막 끔'
+ const row=reading&&record.lines.findLast(([time])=>time<=voice.currentTime+.06)
+ verseCaption.hidden=!showText||!row
+ if(row)verseCaption.textContent=record===work.guide?(record.captions?.[row[1]]??row[1]):row[1]
+}
+function voiceLabels(){
+
+ readButton.textContent=irisText?'시감상 모드 종료 · P':'시감상 모드 · P';guideButton.textContent=!work.guide.audio?(irisText===work.guide?'해설 닫기 · H':'해설 읽기 · H'):voice===guideVoice?'해설 중지 · H':guideVoice.used?'해설 다시 듣기 · H':'작품 해설 듣기 · H'
+ subtitle()
+}
+function stopVerse(exit=false){
+ if(irisText){if(scrollBook)clearFanVerse();irisText=null;verseCaption.removeAttribute("style");verseCaption.hidden=true}remainingPoems=[]
+ ++take
+ if(voice){voice.ontimeupdate=voice.onended=null;voice.pause();voice.currentTime=0}
+ reading=false;voice=record=null;voiceLabels()
+ if(!exit&&running)mix(850)
+}
+function toggleVoice(el,data,button){
+ button.blur()
+ if(!running)return
+ if(!data.audio){
+ let same=irisText===data;stopVerse();if(same)return
+ irisText=data;voiceLabels();verseCaption.hidden=false;verseCaption.textContent=data.lines.map(a=>a[1]).join('\n\n')
+ if(scrollBook&&data!==work.guide){showFanVerse(data);return}
+ verseCaption.style.cssText='display:block;position:fixed;top:13%;bottom:auto;left:50%;transform:translateX(-50%);width:min(680px,80vw);max-height:60vh;overflow:auto;white-space:pre-line;line-height:1.65;background:#111328ed;padding:24px;pointer-events:auto;z-index:24';verseCaption.scrollTop=0;return}
+ if(voice===el)return stopVerse()
+ stopVerse(true)
+ let id=take
+ voice=el;record=data;reading=true;el.used=true
+ el.ontimeupdate=subtitle
+ el.onended=()=>{if(take===id&&el.ended)stopVerse()}
+ voiceLabels();mix(510)
+ el.play().catch(()=>{if(id===take){stopVerse();button.textContent='재생 오류 · 다시 시도'}})
+}
+let chosenPoem=false
+const lastScroll=parent.lastScrollByWork??=Object.create(null)
+let remainingPoems=[]
+function startRound(first){
+ remainingPoems=poems.map((_,i)=>i).filter(i=>i!==first)
+ for(let j=remainingPoems.length-1;j>0;j--){
+  const k=Math.floor(Math.random()*(j+1))
+  ;[remainingPoems[j],remainingPoems[k]]=[remainingPoems[k],remainingPoems[j]]
+ }
+ if(first!==undefined)remainingPoems.push(first)
+ else if(remainingPoems.length>1&&remainingPoems.at(-1)===lastScroll[work.id]){
+  const k=Math.floor(Math.random()*(remainingPoems.length-1))
+  const last=remainingPoems.length-1
+  ;[remainingPoems[k],remainingPoems[last]]=[remainingPoems[last],remainingPoems[k]]
+ }
+}
+function advancePoem(){
+ if(!remainingPoems.length)startRound()
+ clearFanVerse()
+ const idx=remainingPoems.pop()
+ picker.selectedIndex=lastScroll[work.id]=idx
+ irisText=poems[idx];verseCaption.hidden=false
+ showFanVerse(irisText);voiceLabels()
+}
+picker.onchange=()=>{
+ picker.blur()
+ if(!poemScroll){chosenPoem=true;return}
+ startRound(picker.selectedIndex);advancePoem()
+}
+readButton.title='시 10편을 무작위 순서로 반복 감상 · P로 종료'
+readButton.onclick=()=>{
+ readButton.blur()
+ if(!running)return
+ if(poemScroll)return stopVerse()
+ stopVerse()
+ startRound(chosenPoem?picker.selectedIndex:undefined)
+ chosenPoem=false
+ advancePoem()
+}
+
+if(scrollBook){
+ for(const delta of [-1,1]){
+ const step=document.createElement('button');step.className='poemStep';step.textContent=delta<0?'‹':'›'
+ step.title=delta<0?'이전 시':'다음 시';step.setAttribute('aria-label',step.title)
+ if(delta<0)picker.before(step);else picker.after(step)
+ step.onclick=()=>{step.blur();picker.selectedIndex=(picker.selectedIndex+poems.length+delta)%poems.length;picker.onchange()}
+ }
+
+}
+guideButton.onclick=()=>toggleVoice(guideVoice,work.guide,guideButton)
+showButton.onclick=()=>{showText=!showText;showButton.blur();parent.playerSettings.showText=showText;subtitle()}
+if(['wheat','rhone','winter','jang','aly'].includes(work.id)){
+ const pause=document.createElement('button')
+ pause.id='voicePause';pause.hidden=true;pause.textContent='일시정지'
+ guideButton.after(pause)
+ const updateVoice=voiceLabels
+ voiceLabels=()=>{updateVoice();pause.hidden=!reading;pause.textContent='일시정지'}
+ pause.onclick=()=>{pause.blur();if(!voice)return
+  if(voice.paused){voice.play().catch(()=>stopVerse());pause.textContent='일시정지'}
+  else{voice.pause();pause.textContent='이어 듣기'}
+ }
+}
+voiceLabels()
+addEventListener('pagehide',()=>stopVerse(true))
+
+
+const sizeSwitch=document.createElement('button')
+sizeSwitch.id='screenSize';sizeSwitch.type='button'
+sizeSwitch.style.cssText='display:grid;place-items:center;flex:none;background:transparent;border:0;border-left:1px solid #f1d68b55;border-radius:0;padding:3px 9px 3px 12px;margin-left:4px'
+controls.append(sizeSwitch)
+parent.installScreenSwitch(sizeSwitch)
+const flightButton=document.createElement('button')
+flightButton.id='flight'
+flightButton.style.cssText='position:absolute;bottom:18px;right:22px;padding:10px 20px;white-space:nowrap'
+flightButton.textContent='하늘로 · F'
+document.body.append(flightButton)
+tips.style.bottom='69px'
+tips.style.pointerEvents='none'
+const destinations=document.createElement('select')
+destinations.id='destinations'
+destinations.setAttribute('aria-label','산책 장소')
+destinations.style.cssText='position:absolute;left:164px;top:22px;color:#ffeac9;border-radius:24px;padding:8px 12px;background:#081326e0;border:1px solid #f1d68b70;cursor:pointer;font:13px Malgun Gothic'
+destinations.add(new Option('산책 장소　',''))
+for(let [index,name] of work.destinations.entries())destinations.add(new Option(name,String(index)))
+document.body.append(destinations)
+destinations.onchange=()=>{
+ const index=destinations.selectedIndex-1
+ destinations.selectedIndex=0;destinations.blur()
+ if(index<0||!active)return
+ spot=index;drag=null;reset()
+ world.animate([{opacity:.12},{opacity:1}],{duration:660})
+}
+
+let originalSpot=0
+function enter(index){
+ originalSpot=spot=index
+ active=true;reset();music(true);world.style.opacity=1;back.style.opacity=1
+}
+function shutdown(){
+ running=false;active=false;clearTimeout(hide)
+ for(const a of songs){cancelAnimationFrame(a.fadeId);a.pause();a.volume=0}
+ stopVerse(true)
+}
+addEventListener('pagehide',shutdown)
+back.onclick=()=>{
+ if(!active)return
+ active=false;drag=null;keys={};clearTimeout(hide);music(false);parent.leave()
+}
+flightButton.onclick=()=>{if(active)toggleFlight()}
+{
+ const opener=document.createElement('button'),panel=document.createElement('dialog')
+ opener.id='original';opener.textContent='원화 보기 · O'
+ opener.style.cssText='position:absolute;top:70px;left:132px;padding:7px 13px;font-size:12px'
+ panel.id='originalPanel';panel.style.cssText='width:100vw;height:100vh;max-width:none;max-height:none;border:0;padding:0;margin:0;background:#090e16;color:#eedab3;overflow:hidden'
+ panel.innerHTML='<div style="position:absolute;inset:0 0 64px;overflow:hidden;touch-action:none"><img draggable="false" style="height:100%;width:100%;object-fit:contain"></div><footer style="position:absolute;bottom:14px;left:0;right:0"><button aria-label="축소">−</button> <button>전체 보기</button> <button aria-label="확대">＋</button>　<button>체험으로 · Esc</button></footer>'
+ const adapt=()=>{opener.style.top=innerWidth<=1030?'108px':'70px';opener.style.visibility=document.querySelector('#keyGuide[open]')?'hidden':''};addEventListener('resize',adapt);document.addEventListener('toggle',adapt,true);adapt()
+ const img=panel.querySelector('img'),area=img.parentElement,[minus,fit,plus,close]=panel.querySelectorAll('button')
+ if(work.options?.credit){let a=document.createElement('a');a.href=work.options.credit;a.target='_blank';a.rel='noopener';a.style.cssText='color:#ead7ab;margin-left:12px;font-size:12px';a.textContent='국립고궁박물관 소장 · 창덕6447 · 공공누리 제1유형 ↗';panel.querySelector('footer').append(a)}
+ img.alt=work.title;panel.setAttribute('aria-label',work.title)
+ document.body.append(opener,panel)
+ let z=1,x=0,y=0,start
+ function paint(){
+  const ratio=Math.min(area.clientWidth/img.naturalWidth,area.clientHeight/img.naturalHeight)
+  function limit(a,w,b){const edge=Math.max(0,(w*ratio*z-b)/2);return Math.min(edge,Math.max(-edge,a))}
+  if(img.naturalWidth){x=limit(x,img.naturalWidth,area.clientWidth);y=limit(y,img.naturalHeight,area.clientHeight)}
+  img.style.transform='translate('+x+'px,'+y+'px) scale('+z+')';img.style.cursor=z>1?'grab':'zoom-in'
+  fit.textContent=z===1?'전체 보기':'원래대로 · '+Math.round(z*100)+'%'
+ }
+ function zoom(v,a=0,b=0){let n=Math.min(8,Math.max(1,v));x=a+(x-a)*n/z;y=b+(y-b)*n/z;z=n;paint()}
+ area.onwheel=e=>{e.preventDefault();zoom(z*(e.deltaY<0?1.2:1/1.2),e.clientX-area.clientWidth/2,e.clientY-area.clientHeight/2)}
+ area.onpointerdown=e=>{start=e;area.setPointerCapture(e.pointerId)}
+ area.onpointermove=e=>{if(start&&z>1){x+=e.clientX-start.clientX;y+=e.clientY-start.clientY;start=e;paint()}}
+ area.onpointerup=e=>{if(start&&z===1)zoom(2,e.clientX-area.clientWidth/2,e.clientY-area.clientHeight/2);start=null}
+ area.onpointercancel=()=>start=null
+ img.onload=paint;addEventListener('resize',()=>{if(panel.open)paint()})
+ minus.onclick=()=>zoom(z/1.5);plus.onclick=()=>zoom(z*1.5);fit.onclick=()=>zoom(1)
+ opener.onclick=()=>{if(!active)return;keys={};drag=null;active=false;img.src=work.displayArt||work.art;panel.showModal();zoom(1)}
+ close.onclick=()=>{panel.close();start=null;active=true;opener.blur()}
+ panel.oncancel=e=>{e.preventDefault();close.click()}
+ addEventListener('keydown',e=>{
+  if(panel.open){
+   e.stopImmediatePropagation()
+   if(['Escape','KeyO','Equal','Minus','Digit0'].includes(e.code)){e.preventDefault();if(!e.repeat)({Escape:close,KeyO:close,Equal:plus,Minus:minus,Digit0:fit})[e.code].click()}
+  }else if(active&&e.code==='KeyO'&&!e.repeat&&!document.body.classList.contains('unframed')){e.stopImmediatePropagation();opener.click()}
+ },true)
+}
+const keyGuide=document.createElement('details')
+keyGuide.id='keyGuide'
+keyGuide.open=parent.playerSettings.keysOpen===true
+keyGuide.ontoggle=()=>parent.playerSettings.keysOpen=keyGuide.open
+const keysList=[
+ ['O','원화 보기'],
+ ['WASD / ↑↓←→','이동'],['드래그','시선'],
+ ['F','비행·착륙'],['R','원위치'],
+ ['Space','상승'],['Shift',['cafe','fog'].includes(work.id)?'하강·달리기':'하강'],
+ ['E / Q','주변 체험'],['V','감상'],
+ ['C','사진 모드'],['Enter','사진 저장'],
+ ['P','시감상 모드 · 무작위 연속 표시'],
+ ['H','작품 해설'],['M','다음 곡'],
+ ['G','전체화면'],['Esc','복귀']
+]
+keyGuide.innerHTML='<summary>단축키 안내</summary><div>'+keysList.map(([key,title])=>'<span><kbd>'+key+'</kbd> '+title+'</span>').join('')+'</div>'
+document.body.append(keyGuide)
+const actions={KeyF:()=>flightButton.click(),KeyH:()=>guideButton.click(),KeyP:()=>readButton.click(),KeyM:()=>tune.click(),KeyR:()=>{spot=originalSpot;reset()},Escape:()=>back.click()}
+
+onkeydown=e=>{
+ if(!active)return
+ if(e.target.tagName==='SELECT'&&e.code!=='Escape')return
+ if(e.target.type==='range'&&e.code.startsWith('Arrow'))return
+ if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault()
+ keys[e.code]=1
+ if(!e.repeat)actions[e.code]?.()
+}
+onkeyup=e=>keys[e.code]=0
+onblur=()=>{keys={};drag=null}
+function connectCamera(){
+ r.domElement.onpointerdown=e=>{drag=e;r.domElement.setPointerCapture?.(e.pointerId)}
+ onpointerup=onpointercancel=()=>drag=null
+ onpointermove=e=>{
+  if(!drag||!active)return
+  manualView();yaw-=(e.clientX-drag.clientX)*.004
+  pitch=Math.min(1.46,Math.max(-1.5,pitch-(e.clientY-drag.clientY)*.004))
+  drag=e
+ }
+}
+
+
