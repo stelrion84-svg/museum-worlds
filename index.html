@@ -117,7 +117,7 @@ let waiting=false;async function start(i){
 waiting=true;loading.hidden=false
 const request=async u=>{const response=await fetch(u);if(!response.ok)throw Error(u);return response.text()}
 let controller,extra;const selected=current
-try{const [json,scene,base,ui]=await Promise.all([current.meta,current.sceneURL,'assets/0dcc0fcd9b803e59fd40de0d.txt','assets/27c2e6251acc2868e77aed74.txt'].map(request))
+try{const [json,scene,base,ui]=await Promise.all([current.meta,current.sceneURL,'camera-3bbe592997eef8bd.txt','assets/27c2e6251acc2868e77aed74.txt'].map(request))
 if(selected!==current||detail.hidden){loading.hidden=true;return}
 Object.assign(current,JSON.parse(json));current.script=scene;controller=base;extra=ui
 }catch(error){loading.hidden=true;alert('작품을 불러오지 못했습니다. 연결을 확인하고 다시 시도해 주세요.');return}finally{waiting=false}
